@@ -1360,6 +1360,50 @@ function searchLocalMovies(query) {
   }));
 }
 
+// Direct JSONP IMDb suggestions (bypasses CORS without unreliable third-party proxies)
+function fetchImdbSuggestJsonp(cleanQuery) {
+  return new Promise((resolve) => {
+    const clean = (cleanQuery || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (!clean) { resolve(null); return; }
+    const cbName = `imdb$${clean}`;
+    const prev = window[cbName];
+    const script = document.createElement('script');
+    let settled = false;
+
+    const cleanup = () => {
+      if (script.parentNode) script.parentNode.removeChild(script);
+      if (prev !== undefined) window[cbName] = prev;
+      else try { delete window[cbName]; } catch (e) { window[cbName] = undefined; }
+    };
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(null);
+    }, 4500);
+
+    window[cbName] = (data) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      cleanup();
+      resolve(data);
+    };
+
+    script.onerror = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      cleanup();
+      resolve(null);
+    };
+
+    script.src = `https://v2.sg.media-imdb.com/suggests/${clean[0]}/${clean}.json`;
+    document.head.appendChild(script);
+  });
+}
+
 // Direct client-side movie search for GitHub Pages (and offline/static host support)
 async function searchMoviesOnlineDirect(query) {
   const q = query.trim();
@@ -1417,22 +1461,22 @@ async function searchMoviesOnlineDirect(query) {
     }
   }
 
-  // 2. IMDb Suggestions (Gold standard for exact movie title autocomplete)
+  // 2. IMDb Suggestions via JSONP (Gold standard for exact movie title autocomplete, no proxy needed)
   const cleanLatin = cleanQ.replace(/[^a-z0-9]/g, '');
   if (cleanLatin.length >= 2 && results.length < 5) {
     try {
-      const imdbUrl = 'https://api.allorigins.win/raw?url=' + encodeURIComponent('https://v3.sg.media-imdb.com/suggestion/' + cleanLatin[0] + '/' + cleanLatin + '.json');
-      const data = await fetch(imdbUrl, { signal: AbortSignal.timeout(3500) }).then(r => r.json());
+      const data = await fetchImdbSuggestJsonp(cleanLatin);
       for (const it of (data?.d || [])) {
-        if (it.qid === 'movie' || it.q === 'feature' || it.qid === 'tvSeries') {
+        if (it.qid === 'movie' || it.q === 'feature' || it.qid === 'tvSeries' || it.q === 'TV series') {
           if (matchesQuery(it.l)) {
             const isSeries = it.qid === 'tvSeries' || it.q === 'TV series';
+            const posterUrl = Array.isArray(it.i) ? (it.i[0] || '') : (it.i?.imageUrl || '');
             if (!results.some(r => r.title?.toLowerCase() === it.l?.toLowerCase())) {
               results.push({
                 title: it.l,
                 releaseYear: it.y || new Date().getFullYear(),
                 synopsis: '',
-                poster: it.i?.imageUrl || '',
+                poster: posterUrl,
                 mediaType: isSeries ? 'series' : 'movie',
                 genres: [isSeries ? 'سریال' : 'درام'],
                 imdbId: it.id
@@ -1517,27 +1561,21 @@ async function fetchFromManualUrl(url) {
   if (imdbMatch) {
     const imdbId = imdbMatch[1].toLowerCase();
 
-    // Fetch live IMDb suggestion (has up-to-date title like "Guarding Stars" & high-res poster)
+    // Fetch live IMDb suggestion via JSONP (has up-to-date title like "Guarding Stars" & high-res poster)
     const fetchImdbLive = async () => {
-      const targetUrl = `https://v3.sg.media-imdb.com/suggestion/${imdbId[0]}/${imdbId}.json`;
-      const candidates = [
-        `https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}`,
-        targetUrl
-      ];
-      for (const u of candidates) {
-        try {
-          const res = await fetch(u, { signal: AbortSignal.timeout(4500) }).then(r => r.json());
-          const item = (res?.d || []).find(it => (it.id || '').toLowerCase() === imdbId);
-          if (item && item.l) {
-            return {
-              title: item.l,
-              releaseYear: item.y || null,
-              poster: item.i?.imageUrl || '',
-              mediaType: (item.qid === 'tvSeries' || item.q === 'TV series') ? 'series' : 'movie'
-            };
-          }
-        } catch (e) {}
-      }
+      try {
+        const res = await fetchImdbSuggestJsonp(imdbId);
+        const item = (res?.d || []).find(it => (it.id || '').toLowerCase() === imdbId);
+        if (item && item.l) {
+          const posterUrl = Array.isArray(item.i) ? (item.i[0] || '') : (item.i?.imageUrl || '');
+          return {
+            title: item.l,
+            releaseYear: item.y || null,
+            poster: posterUrl,
+            mediaType: (item.qid === 'tvSeries' || item.q === 'TV series') ? 'series' : 'movie'
+          };
+        }
+      } catch (e) {}
       return null;
     };
 
