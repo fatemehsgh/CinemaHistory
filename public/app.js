@@ -1359,26 +1359,30 @@ async function searchMoviesOnlineDirect(query) {
 
   // 1. OMDB API (Open Movie Database - free, no key needed for basic search)
   if (!isFarsi) {
-    try {
-      const omdbUrl = `https://www.omdbapi.com/?s=${encodeURIComponent(q)}&apikey=trilogy&type=`;
-      // Fallback to allorigins proxy if direct blocked
-      const proxyUrl = `https://api.allorigins.win/raw?url=${encodeURIComponent(omdbUrl)}`;
-      const data = await fetch(proxyUrl, { signal: AbortSignal.timeout(4000) }).then(r => r.json()).catch(() => null);
-      if (data && data.Search) {
-        for (const item of data.Search.slice(0, 5)) {
-          const isSeries = item.Type === 'series';
-          results.push({
-            title: item.Title,
-            releaseYear: parseInt(item.Year) || new Date().getFullYear(),
-            synopsis: '',
-            poster: item.Poster && item.Poster !== 'N/A' ? item.Poster : '',
-            mediaType: isSeries ? 'series' : 'movie',
-            genres: [isSeries ? 'سریال' : 'درام'],
-            imdbId: item.imdbID
-          });
+    const omdbKeys = ['aa9290ba', 'thewdb', 'fc1a1f65'];
+    for (const apiKey of omdbKeys) {
+      try {
+        const omdbUrl = `https://www.omdbapi.com/?s=${encodeURIComponent(q)}&apikey=${apiKey}&type=`;
+        const data = await fetch(omdbUrl, { signal: AbortSignal.timeout(4000) }).then(r => r.json()).catch(() => null);
+        if (data && data.Search) {
+          for (const item of data.Search.slice(0, 5)) {
+            const isSeries = item.Type === 'series';
+            results.push({
+              title: item.Title,
+              releaseYear: parseInt(item.Year) || new Date().getFullYear(),
+              synopsis: '',
+              poster: item.Poster && item.Poster !== 'N/A' ? item.Poster : '',
+              mediaType: isSeries ? 'series' : 'movie',
+              genres: [isSeries ? 'سریال' : 'درام'],
+              imdbId: item.imdbID
+            });
+          }
+          break; // got results, stop trying keys
         }
-      }
-    } catch (e) {}
+        if (data?.Error === 'Request limit reached!') continue;
+        break;
+      } catch (e) { continue; }
+    }
   }
 
   // 2. IMDb Suggestions (Gold standard for exact movie title autocomplete)
@@ -1480,25 +1484,39 @@ async function fetchFromManualUrl(url) {
   // --- IMDb ID → OMDB lookup ---
   if (imdbMatch) {
     const imdbId = imdbMatch[1];
-    try {
-      const omdbUrl = `https://www.omdbapi.com/?i=${imdbId}&plot=full&apikey=trilogy`;
-      const proxyUrl = `https://api.allorigins.win/raw?url=${encodeURIComponent(omdbUrl)}`;
-      const data = await fetch(proxyUrl, { signal: AbortSignal.timeout(5000) }).then(r => r.json());
-      if (data && data.Title && data.Response !== 'False') {
-        const isSeries = data.Type === 'series';
-        const genres = (data.Genre || '').split(',').map(g => translateGenreToPersian(g.trim())).filter(Boolean);
-        const plot = data.Plot && data.Plot !== 'N/A' ? await translateToPersian(data.Plot) : '';
-        return {
-          title: data.Title,
-          releaseYear: parseInt(data.Year) || null,
-          synopsis: plot,
-          poster: data.Poster && data.Poster !== 'N/A' ? data.Poster : '',
-          mediaType: isSeries ? 'series' : 'movie',
-          genres: genres.length ? genres : ['درام']
-        };
-      }
-    } catch (e) {}
-    // fallback: search by imdb id on wikipedia
+    // Try multiple free OMDB keys with fallback
+    const omdbKeys = ['aa9290ba', 'thewdb', 'fc1a1f65', '5adf6251'];
+    for (const apiKey of omdbKeys) {
+      try {
+        const omdbUrl = `https://www.omdbapi.com/?i=${imdbId}&plot=full&apikey=${apiKey}`;
+        const data = await fetch(omdbUrl, { signal: AbortSignal.timeout(5000) }).then(r => r.json()).catch(() => null);
+        if (data && data.Title && data.Response === 'True') {
+          const isSeries = data.Type === 'series';
+          const genres = (data.Genre || '').split(',').map(g => translateGenreToPersian(g.trim())).filter(Boolean);
+          const plot = data.Plot && data.Plot !== 'N/A' ? await translateToPersian(data.Plot) : '';
+          let poster = data.Poster && data.Poster !== 'N/A' ? data.Poster : '';
+          // If no poster from OMDB, try Wikipedia
+          if (!poster) {
+            try {
+              const wikiTitle = data.Title + (data.Year ? ` (${data.Year.slice(0,4)} film)` : ' (film)');
+              const wikiSumUrl = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(wikiTitle)}`;
+              const ws = await fetch(wikiSumUrl, { signal: AbortSignal.timeout(3000) }).then(r => r.json()).catch(() => null);
+              if (ws?.thumbnail?.source) poster = ws.thumbnail.source;
+            } catch(e) {}
+          }
+          return {
+            title: data.Title,
+            releaseYear: parseInt(data.Year) || null,
+            synopsis: plot,
+            poster,
+            mediaType: isSeries ? 'series' : 'movie',
+            genres: genres.length ? genres : ['درام']
+          };
+        }
+        if (data?.Error === 'Request limit reached!') continue; // try next key
+        break;
+      } catch (e) { continue; }
+    }
   }
 
   // --- TMDB Movie ---
