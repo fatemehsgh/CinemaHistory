@@ -123,6 +123,9 @@ const DOM = {
   fetchUrlBtnSpinner: document.getElementById('fetchUrlBtnSpinner'),
   moviePosterManual: document.getElementById('moviePosterManual'),
   btnApplyPosterUrl: document.getElementById('btnApplyPosterUrl'),
+  moviePosterFile: document.getElementById('moviePosterFile'),
+  btnBrowsePoster: document.getElementById('btnBrowsePoster'),
+  posterFileNameLabel: document.getElementById('posterFileNameLabel'),
 
   // View Modal
   viewModal: document.getElementById('viewModal'),
@@ -1311,6 +1314,35 @@ function setupLiveMovieSearch() {
       }
     });
   }
+
+  // Browse file button for poster
+  if (DOM.btnBrowsePoster) {
+    DOM.btnBrowsePoster.addEventListener('click', () => {
+      DOM.moviePosterFile?.click();
+    });
+
+    DOM.moviePosterFile?.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      if (!file.type.startsWith('image/')) {
+        showToast('لطفاً یک فایل تصویری انتخاب کنید.', 'error');
+        return;
+      }
+      if (DOM.posterFileNameLabel) DOM.posterFileNameLabel.textContent = 'در حال پردازش...';
+      try {
+        const dataUrl = await compressImageFile(file);
+        DOM.moviePoster.value = dataUrl;
+        updatePosterPreview(dataUrl);
+        if (DOM.moviePosterManual) DOM.moviePosterManual.value = '';
+        const shortName = file.name.length > 28 ? file.name.slice(0, 25) + '...' : file.name;
+        if (DOM.posterFileNameLabel) DOM.posterFileNameLabel.textContent = shortName;
+        showToast('پوستر از فایل بارگذاری شد!', 'success');
+      } catch (err) {
+        if (DOM.posterFileNameLabel) DOM.posterFileNameLabel.textContent = 'خطا در بارگذاری';
+        showToast('خطا در پردازش تصویر.', 'error');
+      }
+    });
+  }
 }
 
 function searchLocalMovies(query) {
@@ -1481,41 +1513,80 @@ async function fetchFromManualUrl(url) {
   const tmdbMovieMatch = url.match(/themoviedb\.org\/movie\/(\d+)/i);
   const tmdbTvMatch = url.match(/themoviedb\.org\/tv\/(\d+)/i);
 
-  // --- IMDb ID → OMDB lookup ---
+  // --- IMDb ID → IMDb Suggestion (live title/poster) + OMDB (genre/plot) ---
   if (imdbMatch) {
-    const imdbId = imdbMatch[1];
-    // Try multiple free OMDB keys with fallback
-    const omdbKeys = ['aa9290ba', 'thewdb', 'fc1a1f65', '5adf6251'];
-    for (const apiKey of omdbKeys) {
-      try {
-        const omdbUrl = `https://www.omdbapi.com/?i=${imdbId}&plot=full&apikey=${apiKey}`;
-        const data = await fetch(omdbUrl, { signal: AbortSignal.timeout(5000) }).then(r => r.json()).catch(() => null);
-        if (data && data.Title && data.Response === 'True') {
-          const isSeries = data.Type === 'series';
-          const genres = (data.Genre || '').split(',').map(g => translateGenreToPersian(g.trim())).filter(Boolean);
-          const plot = data.Plot && data.Plot !== 'N/A' ? await translateToPersian(data.Plot) : '';
-          let poster = data.Poster && data.Poster !== 'N/A' ? data.Poster : '';
-          // If no poster from OMDB, try Wikipedia
-          if (!poster) {
-            try {
-              const wikiTitle = data.Title + (data.Year ? ` (${data.Year.slice(0,4)} film)` : ' (film)');
-              const wikiSumUrl = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(wikiTitle)}`;
-              const ws = await fetch(wikiSumUrl, { signal: AbortSignal.timeout(3000) }).then(r => r.json()).catch(() => null);
-              if (ws?.thumbnail?.source) poster = ws.thumbnail.source;
-            } catch(e) {}
+    const imdbId = imdbMatch[1].toLowerCase();
+
+    // Fetch live IMDb suggestion (has up-to-date title like "Guarding Stars" & high-res poster)
+    const fetchImdbLive = async () => {
+      const targetUrl = `https://v3.sg.media-imdb.com/suggestion/${imdbId[0]}/${imdbId}.json`;
+      const candidates = [
+        `https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}`,
+        targetUrl
+      ];
+      for (const u of candidates) {
+        try {
+          const res = await fetch(u, { signal: AbortSignal.timeout(4500) }).then(r => r.json());
+          const item = (res?.d || []).find(it => (it.id || '').toLowerCase() === imdbId);
+          if (item && item.l) {
+            return {
+              title: item.l,
+              releaseYear: item.y || null,
+              poster: item.i?.imageUrl || '',
+              mediaType: (item.qid === 'tvSeries' || item.q === 'TV series') ? 'series' : 'movie'
+            };
           }
-          return {
-            title: data.Title,
-            releaseYear: parseInt(data.Year) || null,
-            synopsis: plot,
-            poster,
-            mediaType: isSeries ? 'series' : 'movie',
-            genres: genres.length ? genres : ['درام']
-          };
-        }
-        if (data?.Error === 'Request limit reached!') continue; // try next key
-        break;
-      } catch (e) { continue; }
+        } catch (e) {}
+      }
+      return null;
+    };
+
+    // Fetch OMDB details for plot & genres
+    const fetchOmdbDetails = async () => {
+      const omdbKeys = ['aa9290ba', 'thewdb', 'fc1a1f65', '5adf6251'];
+      for (const apiKey of omdbKeys) {
+        try {
+          const omdbUrl = `https://www.omdbapi.com/?i=${imdbId}&plot=full&apikey=${apiKey}`;
+          const data = await fetch(omdbUrl, { signal: AbortSignal.timeout(5000) }).then(r => r.json()).catch(() => null);
+          if (data && data.Title && data.Response === 'True') return data;
+          if (data?.Error === 'Request limit reached!') continue;
+          break;
+        } catch (e) { continue; }
+      }
+      return null;
+    };
+
+    const [liveImdb, omdbData] = await Promise.all([fetchImdbLive(), fetchOmdbDetails()]);
+
+    if (liveImdb || omdbData) {
+      const title = liveImdb?.title || omdbData?.Title || '';
+      const releaseYear = liveImdb?.releaseYear || (omdbData?.Year ? parseInt(omdbData.Year) : null);
+      const mediaType = liveImdb?.mediaType || (omdbData?.Type === 'series' ? 'series' : 'movie');
+      const genres = omdbData?.Genre
+        ? omdbData.Genre.split(',').map(g => translateGenreToPersian(g.trim())).filter(Boolean)
+        : [];
+      const plot = (omdbData?.Plot && omdbData.Plot !== 'N/A')
+        ? await translateToPersian(omdbData.Plot)
+        : '';
+
+      let poster = liveImdb?.poster || (omdbData?.Poster && omdbData.Poster !== 'N/A' ? omdbData.Poster : '');
+      if (!poster && title) {
+        try {
+          const wikiTitle = title + (releaseYear ? ` (${String(releaseYear).slice(0, 4)} film)` : ' (film)');
+          const wikiSumUrl = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(wikiTitle)}`;
+          const ws = await fetch(wikiSumUrl, { signal: AbortSignal.timeout(3000) }).then(r => r.json()).catch(() => null);
+          if (ws?.thumbnail?.source) poster = ws.thumbnail.source;
+        } catch (e) {}
+      }
+
+      return {
+        title,
+        releaseYear,
+        synopsis: plot,
+        poster,
+        mediaType,
+        genres: genres.length ? genres : ['درام']
+      };
     }
   }
 
@@ -2010,6 +2081,33 @@ async function applyMovieDetails(data) {
   DOM.movieSynopsis.value = story || 'خلاصه موضوع و داستان این اثر ثبت نشده است.';
 }
 
+// Compress and resize an image File to a base64 data URL (max 400px wide, 80% JPEG)
+function compressImageFile(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const img = new Image();
+      img.onload = () => {
+        const MAX_W = 400;
+        const MAX_H = 600;
+        let { width, height } = img;
+        if (width > MAX_W) { height = Math.round(height * MAX_W / width); width = MAX_W; }
+        if (height > MAX_H) { width = Math.round(width * MAX_H / height); height = MAX_H; }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', 0.82));
+      };
+      img.onerror = reject;
+      img.src = e.target.result;
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
 function updatePosterPreview(url) {
   if (url && url.trim()) {
     DOM.posterPreviewImg.src = url.trim();
@@ -2090,6 +2188,8 @@ function openAddModal() {
   DOM.fetchResultsDropdown.style.display = 'none';
   if (DOM.movieManualUrl) DOM.movieManualUrl.value = '';
   if (DOM.moviePosterManual) DOM.moviePosterManual.value = '';
+  if (DOM.moviePosterFile) DOM.moviePosterFile.value = '';
+  if (DOM.posterFileNameLabel) DOM.posterFileNameLabel.textContent = 'فایلی انتخاب نشده';
 
   DOM.movieModal.classList.add('open');
   DOM.movieTitle.focus();
@@ -2110,6 +2210,10 @@ function openEditModal(movie) {
   DOM.moviePoster.value = movie.poster || '';
   DOM.movieReview.value = movie.review || '';
   DOM.movieIsFavorite.checked = !!movie.isFavorite;
+  if (DOM.movieManualUrl) DOM.movieManualUrl.value = '';
+  if (DOM.moviePosterManual) DOM.moviePosterManual.value = (movie.poster && movie.poster.startsWith('http')) ? movie.poster : '';
+  if (DOM.moviePosterFile) DOM.moviePosterFile.value = '';
+  if (DOM.posterFileNameLabel) DOM.posterFileNameLabel.textContent = 'فایلی انتخاب نشده';
 
   setRating(movie.rating || 9);
   updatePosterPreview(movie.poster);

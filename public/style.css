@@ -1020,6 +1020,30 @@ body {
   min-width: 68px;
 }
 
+.poster-browse-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.btn-browse-poster {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  font-size: 0.82rem;
+  white-space: nowrap;
+}
+
+.poster-file-name {
+  font-size: 0.78rem;
+  color: var(--text-muted, #94a3b8);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .hint-tag {
   font-size: 0.75rem;
   color: var(--gold-400);
