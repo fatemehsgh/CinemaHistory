@@ -1504,6 +1504,19 @@ function searchLocalMovies(query) {
   }));
 }
 
+function parseYearSafe(val, fallbackText = '') {
+  const toEn = (s) => String(s || '').replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d));
+  const raw = toEn(val);
+  const m = raw.match(/\b(13\d\d|14\d\d|19\d\d|20\d\d)\b/);
+  if (m) return parseInt(m[1], 10);
+  if (fallbackText) {
+    const fb = toEn(fallbackText);
+    const fm = fb.match(/\b(13\d\d|14\d\d|19\d\d|20\d\d)\b/);
+    if (fm) return parseInt(fm[1], 10);
+  }
+  return null;
+}
+
 // Direct JSONP IMDb suggestions (bypasses CORS without unreliable third-party proxies)
 function fetchImdbSuggestJsonp(cleanQuery) {
   return new Promise((resolve) => {
@@ -1618,7 +1631,7 @@ async function searchMoviesOnlineDirect(query) {
             if (!results.some(r => r.title?.toLowerCase() === it.l?.toLowerCase())) {
               results.push({
                 title: it.l,
-                releaseYear: it.y || new Date().getFullYear(),
+                releaseYear: parseYearSafe(it.y || it.yr || it.tl) || new Date().getFullYear(),
                 synopsis: '',
                 poster: posterUrl,
                 mediaType: isSeries ? 'series' : 'movie',
@@ -1714,7 +1727,7 @@ async function fetchFromManualUrl(url) {
           const posterUrl = Array.isArray(item.i) ? (item.i[0] || '') : (item.i?.imageUrl || '');
           return {
             title: item.l,
-            releaseYear: item.y || null,
+            releaseYear: parseYearSafe(item.y || item.yr || item.tl),
             poster: posterUrl,
             mediaType: (item.qid === 'tvSeries' || item.q === 'TV series') ? 'series' : 'movie'
           };
@@ -1776,16 +1789,18 @@ async function fetchFromManualUrl(url) {
   if (tmdbMovieMatch) {
     const tmdbId = tmdbMovieMatch[1];
     try {
-      // Use allorigins proxy to fetch TMDB page and extract title+year
-      const tmdbApiUrl = `https://api.themoviedb.org/3/movie/${tmdbId}?api_key=4d4c68dbf6b88a8e4fb11e8a4b2b4b2b&language=fa-IR`;
-      const proxyUrl = `https://api.allorigins.win/raw?url=${encodeURIComponent(tmdbApiUrl)}`;
-      const data = await fetch(proxyUrl, { signal: AbortSignal.timeout(5000) }).then(r => r.json()).catch(() => null);
+      const tmdbFaUrl = `https://api.themoviedb.org/3/movie/${tmdbId}?api_key=4d4c68dbf6b88a8e4fb11e8a4b2b4b2b&language=fa-IR`;
+      let data = await fetch(tmdbFaUrl, { signal: AbortSignal.timeout(5000) }).then(r => r.json()).catch(() => null);
+      if (!data || (!data.title && !data.overview)) {
+        const tmdbEnUrl = `https://api.themoviedb.org/3/movie/${tmdbId}?api_key=4d4c68dbf6b88a8e4fb11e8a4b2b4b2b&language=en-US`;
+        data = await fetch(tmdbEnUrl, { signal: AbortSignal.timeout(5000) }).then(r => r.json()).catch(() => null);
+      }
       if (data && data.title) {
         const genres = (data.genres || []).map(g => translateGenreToPersian(g.name));
         const poster = data.poster_path ? `https://image.tmdb.org/t/p/w500${data.poster_path}` : '';
         return {
           title: data.title,
-          releaseYear: data.release_date ? parseInt(data.release_date) : null,
+          releaseYear: parseYearSafe(data.release_date),
           synopsis: data.overview || '',
           poster,
           mediaType: 'movie',
@@ -1802,15 +1817,18 @@ async function fetchFromManualUrl(url) {
   if (tmdbTvMatch) {
     const tmdbId = tmdbTvMatch[1];
     try {
-      const tmdbApiUrl = `https://api.themoviedb.org/3/tv/${tmdbId}?api_key=4d4c68dbf6b88a8e4fb11e8a4b2b4b2b&language=fa-IR`;
-      const proxyUrl = `https://api.allorigins.win/raw?url=${encodeURIComponent(tmdbApiUrl)}`;
-      const data = await fetch(proxyUrl, { signal: AbortSignal.timeout(5000) }).then(r => r.json()).catch(() => null);
+      const tmdbFaUrl = `https://api.themoviedb.org/3/tv/${tmdbId}?api_key=4d4c68dbf6b88a8e4fb11e8a4b2b4b2b&language=fa-IR`;
+      let data = await fetch(tmdbFaUrl, { signal: AbortSignal.timeout(5000) }).then(r => r.json()).catch(() => null);
+      if (!data || (!data.name && !data.overview)) {
+        const tmdbEnUrl = `https://api.themoviedb.org/3/tv/${tmdbId}?api_key=4d4c68dbf6b88a8e4fb11e8a4b2b4b2b&language=en-US`;
+        data = await fetch(tmdbEnUrl, { signal: AbortSignal.timeout(5000) }).then(r => r.json()).catch(() => null);
+      }
       if (data && data.name) {
         const genres = (data.genres || []).map(g => translateGenreToPersian(g.name));
         const poster = data.poster_path ? `https://image.tmdb.org/t/p/w500${data.poster_path}` : '';
         return {
           title: data.name,
-          releaseYear: data.first_air_date ? parseInt(data.first_air_date) : null,
+          releaseYear: parseYearSafe(data.first_air_date),
           synopsis: data.overview || '',
           poster,
           mediaType: 'series',
@@ -1841,12 +1859,12 @@ async function fetchFromManualUrl(url) {
         if (/فانتزی|fantasy/.test(fullText)) foundGenres.push('فانتزی');
         if (/درام|drama/.test(fullText)) foundGenres.push('درام');
         if (foundGenres.length === 0) foundGenres.push('درام');
-        const yearM = s.description?.match(/\b(19\d\d|20\d\d)\b/);
+        const extractedYear = parseYearSafe(s.description, s.extract);
         const story = extractPureStory(s.extract, isFa);
         const synopsis = story ? (isFa ? story : await translateToPersian(story)) : '';
         return {
           title: cleanTitle,
-          releaseYear: yearM ? parseInt(yearM[1]) : null,
+          releaseYear: extractedYear,
           synopsis,
           poster: s.thumbnail?.source || '',
           mediaType: isSeries ? 'series' : 'movie',
@@ -2230,7 +2248,20 @@ async function fetchPureMovieStory(title, year) {
 
 async function applyMovieDetails(data) {
   DOM.movieTitle.value = data.title || '';
-  DOM.movieReleaseYear.value = data.releaseYear || new Date().getFullYear();
+  const parsedYear = parseYearSafe(data.releaseYear);
+  if (parsedYear) {
+    DOM.movieReleaseYear.value = parsedYear;
+  } else if (data.imdbId) {
+    try {
+      const omdbRes = await fetch(`https://www.omdbapi.com/?i=${encodeURIComponent(data.imdbId)}&apikey=aa9290ba`, { signal: AbortSignal.timeout(3000) }).then(r => r.json()).catch(() => null);
+      const y = parseYearSafe(omdbRes?.Year);
+      DOM.movieReleaseYear.value = y || new Date().getFullYear();
+    } catch (e) {
+      DOM.movieReleaseYear.value = new Date().getFullYear();
+    }
+  } else {
+    DOM.movieReleaseYear.value = new Date().getFullYear();
+  }
 
   if (data.mediaType) {
     setMediaType(data.mediaType);
