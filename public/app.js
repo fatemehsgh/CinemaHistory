@@ -2236,6 +2236,11 @@ async function applyMovieDetails(data) {
     setMediaType(data.mediaType);
   }
 
+  const checkDup = findDuplicateMovie(data.title || '', data.mediaType || getMediaType(), data.releaseYear || null, STATE.isEditMode ? DOM.editMovieId.value : '');
+  if (checkDup && checkDup.exactYear) {
+    showToast(`توجه: «${checkDup.movie.title}» قبلاً در لیست شما ثبت شده است!`, 'error');
+  }
+
   if (data.genres && data.genres.length) {
     const genres = Array.isArray(data.genres) ? data.genres.map(translateGenreToPersian) : [translateGenreToPersian(data.genres)];
     setSelectedGenres(genres);
@@ -2420,6 +2425,46 @@ function closeMovieModal() {
   DOM.fetchResultsDropdown.style.display = 'none';
 }
 
+function normalizeTitleParts(rawTitle) {
+  if (!rawTitle) return [];
+  const norm = (s) => s
+    .toLowerCase()
+    .replace(/[\u200c\u200f]/g, ' ')
+    .replace(/[ي]/g, 'ی')
+    .replace(/[ك]/g, 'ک')
+    .replace(/[^a-z0-9\u0600-\u06FF]/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const parts = String(rawTitle).split('|').map(norm).filter(Boolean);
+  const full = norm(String(rawTitle).replace(/\|/g, ' '));
+  if (full && !parts.includes(full)) parts.push(full);
+  return parts;
+}
+
+function findDuplicateMovie(title, mediaType, releaseYear, excludeId = '') {
+  const inputParts = normalizeTitleParts(title);
+  if (inputParts.length === 0) return null;
+
+  let sameTitleDiffYear = null;
+  for (const m of STATE.movies) {
+    if (excludeId && m.id === excludeId) continue;
+    const mType = m.mediaType || 'movie';
+    if (mType !== mediaType) continue;
+
+    const existingParts = normalizeTitleParts(m.title);
+    const hasTitleMatch = inputParts.some(p => existingParts.includes(p));
+    if (!hasTitleMatch) continue;
+
+    if (!releaseYear || !m.releaseYear || Number(m.releaseYear) === Number(releaseYear)) {
+      return { movie: m, exactYear: true };
+    }
+    if (!sameTitleDiffYear) {
+      sameTitleDiffYear = { movie: m, exactYear: false };
+    }
+  }
+  return sameTitleDiffYear;
+}
+
 async function handleMovieFormSubmit(e) {
   e.preventDefault();
 
@@ -2427,6 +2472,20 @@ async function handleMovieFormSubmit(e) {
   const releaseYear = parseInt(DOM.movieReleaseYear.value) || new Date().getFullYear();
   const watchYear = parseInt(DOM.movieWatchYear.value) || getCurrentShamsiYear();
   const mediaType = getMediaType();
+
+  const excludeId = STATE.isEditMode ? DOM.editMovieId.value : '';
+  const dup = findDuplicateMovie(title, mediaType, releaseYear, excludeId);
+  if (dup) {
+    const typeText = mediaType === 'series' ? 'سریال' : 'فیلم';
+    if (dup.exactYear) {
+      showToast(`این ${typeText} («${dup.movie.title}») قبلاً در تاریخچه شما ثبت شده است و امکان ثبت تکراری وجود ندارد.`, 'error');
+      return;
+    }
+    const okToSaveDiffYear = confirm(
+      `${typeText}ی با نام مشابه «${dup.movie.title}» (سال ${dup.movie.releaseYear}) قبلاً در تاریخچه شما ثبت شده است.\nآیا مطمئن هستید که این نسخه متفاوتی است؟`
+    );
+    if (!okToSaveDiffYear) return;
+  }
   let genres = getSelectedGenres();
   if (!genres || genres.length === 0) genres = [mediaType === 'series' ? 'سریال' : 'درام'];
   const synopsis = DOM.movieSynopsis.value.trim();
