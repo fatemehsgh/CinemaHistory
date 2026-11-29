@@ -331,6 +331,21 @@
             <div id="fetchResultsDropdown" class="fetch-results-dropdown" style="display: none;"></div>
           </div>
 
+          <!-- 2b. Manual URL input (IMDb / Wikipedia / TMDB link) -->
+          <div class="form-group manual-url-group">
+            <div class="field-label-row">
+              <label for="movieManualUrl">🔗 لینک IMDb، Wikipedia یا TMDB (اختیاری)</label>
+              <span class="badge-auto-field">اطلاعات خودکار استخراج می‌شود</span>
+            </div>
+            <div class="url-input-wrapper">
+              <input type="url" id="movieManualUrl" class="form-input ltr-input" placeholder="https://www.imdb.com/title/tt... یا https://en.wikipedia.org/wiki/...">
+              <button type="button" id="btnFetchFromUrl" class="btn btn-secondary btn-fetch-url" title="دریافت اطلاعات از لینک">
+                <span id="fetchUrlBtnText">دریافت</span>
+                <span id="fetchUrlBtnSpinner" class="spinner" style="display: none;"></span>
+              </button>
+            </div>
+          </div>
+
           <!-- 3. Release Year & Watch Year -->
           <div class="form-grid">
             <!-- Release Year -->
@@ -363,6 +378,12 @@
                 <span class="poster-icon-big" id="posterIconBig">🎬</span>
                 <span id="posterPlaceholderSpan">پوستر با انتخاب یا جستجوی اثر به‌صورت خودکار در این قاب نمایش داده می‌شود</span>
               </div>
+            </div>
+
+            <!-- Manual poster URL input -->
+            <div class="poster-manual-input-row">
+              <input type="url" id="moviePosterManual" class="form-input ltr-input poster-url-input" placeholder="یا لینک تصویر پوستر را وارد کنید: https://...">
+              <button type="button" id="btnApplyPosterUrl" class="btn btn-secondary btn-apply-poster" title="اعمال لینک پوستر">اعمال</button>
             </div>
           </div>
 

@@ -116,6 +116,13 @@ const DOM = {
   movieReview: document.getElementById('movieReview'),
   movieIsFavorite: document.getElementById('movieIsFavorite'),
   btnSubmitMovieText: document.getElementById('btnSubmitMovieText'),
+  // Manual URL & poster
+  movieManualUrl: document.getElementById('movieManualUrl'),
+  btnFetchFromUrl: document.getElementById('btnFetchFromUrl'),
+  fetchUrlBtnText: document.getElementById('fetchUrlBtnText'),
+  fetchUrlBtnSpinner: document.getElementById('fetchUrlBtnSpinner'),
+  moviePosterManual: document.getElementById('moviePosterManual'),
+  btnApplyPosterUrl: document.getElementById('btnApplyPosterUrl'),
 
   // View Modal
   viewModal: document.getElementById('viewModal'),
@@ -1246,6 +1253,64 @@ function setupLiveMovieSearch() {
     }
     fetchMovieFromInternet(q, true);
   });
+
+  // Manual URL fetch button
+  if (DOM.btnFetchFromUrl) {
+    DOM.btnFetchFromUrl.addEventListener('click', async () => {
+      const url = DOM.movieManualUrl?.value?.trim();
+      if (!url) {
+        showToast('لطفاً یک لینک IMDb، Wikipedia یا TMDB وارد کنید.', 'error');
+        return;
+      }
+      if (DOM.fetchUrlBtnText) DOM.fetchUrlBtnText.style.display = 'none';
+      if (DOM.fetchUrlBtnSpinner) DOM.fetchUrlBtnSpinner.style.display = 'inline-block';
+      try {
+        const data = await fetchFromManualUrl(url);
+        if (data && data._needsSearch) {
+          // Extracted title, do a regular search
+          DOM.movieTitle.value = data.title;
+          await fetchMovieFromInternet(data.title, true);
+        } else if (data) {
+          await applyMovieDetails(data);
+          showToast(`اطلاعات از لینک با موفقیت بارگذاری شد!`, 'success');
+        } else {
+          showToast('اطلاعاتی از این لینک پیدا نشد. لینک را بررسی کنید.', 'error');
+        }
+      } catch (e) {
+        showToast('خطا در دریافت اطلاعات از لینک.', 'error');
+      } finally {
+        if (DOM.fetchUrlBtnText) DOM.fetchUrlBtnText.style.display = 'inline';
+        if (DOM.fetchUrlBtnSpinner) DOM.fetchUrlBtnSpinner.style.display = 'none';
+      }
+    });
+
+    // Also trigger on Enter key
+    DOM.movieManualUrl?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); DOM.btnFetchFromUrl.click(); }
+    });
+  }
+
+  // Manual poster URL apply button
+  if (DOM.btnApplyPosterUrl) {
+    DOM.btnApplyPosterUrl.addEventListener('click', () => {
+      const url = DOM.moviePosterManual?.value?.trim();
+      if (!url) { showToast('لطفاً لینک پوستر را وارد کنید.', 'error'); return; }
+      DOM.moviePoster.value = url;
+      updatePosterPreview(url);
+      showToast('پوستر اعمال شد!', 'success');
+    });
+    DOM.moviePosterManual?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); DOM.btnApplyPosterUrl.click(); }
+    });
+    // Live preview on paste/input
+    DOM.moviePosterManual?.addEventListener('input', (e) => {
+      const url = e.target.value.trim();
+      if (url.startsWith('http')) {
+        DOM.moviePoster.value = url;
+        updatePosterPreview(url);
+      }
+    });
+  }
 }
 
 function searchLocalMovies(query) {
@@ -1292,9 +1357,33 @@ async function searchMoviesOnlineDirect(query) {
     return cleanT.includes(cleanWord) || cleanWord.includes(cleanT.slice(0, 3));
   }
 
-  // 1. IMDb Suggestions (Gold standard for exact movie title autocomplete)
+  // 1. OMDB API (Open Movie Database - free, no key needed for basic search)
+  if (!isFarsi) {
+    try {
+      const omdbUrl = `https://www.omdbapi.com/?s=${encodeURIComponent(q)}&apikey=trilogy&type=`;
+      // Fallback to allorigins proxy if direct blocked
+      const proxyUrl = `https://api.allorigins.win/raw?url=${encodeURIComponent(omdbUrl)}`;
+      const data = await fetch(proxyUrl, { signal: AbortSignal.timeout(4000) }).then(r => r.json()).catch(() => null);
+      if (data && data.Search) {
+        for (const item of data.Search.slice(0, 5)) {
+          const isSeries = item.Type === 'series';
+          results.push({
+            title: item.Title,
+            releaseYear: parseInt(item.Year) || new Date().getFullYear(),
+            synopsis: '',
+            poster: item.Poster && item.Poster !== 'N/A' ? item.Poster : '',
+            mediaType: isSeries ? 'series' : 'movie',
+            genres: [isSeries ? 'سریال' : 'درام'],
+            imdbId: item.imdbID
+          });
+        }
+      }
+    } catch (e) {}
+  }
+
+  // 2. IMDb Suggestions (Gold standard for exact movie title autocomplete)
   const cleanLatin = cleanQ.replace(/[^a-z0-9]/g, '');
-  if (cleanLatin.length >= 2) {
+  if (cleanLatin.length >= 2 && results.length < 5) {
     try {
       const imdbUrl = 'https://api.allorigins.win/raw?url=' + encodeURIComponent('https://v3.sg.media-imdb.com/suggestion/' + cleanLatin[0] + '/' + cleanLatin + '.json');
       const data = await fetch(imdbUrl, { signal: AbortSignal.timeout(3500) }).then(r => r.json());
@@ -1302,21 +1391,24 @@ async function searchMoviesOnlineDirect(query) {
         if (it.qid === 'movie' || it.q === 'feature' || it.qid === 'tvSeries') {
           if (matchesQuery(it.l)) {
             const isSeries = it.qid === 'tvSeries' || it.q === 'TV series';
-            results.push({
-              title: it.l,
-              releaseYear: it.y || new Date().getFullYear(),
-              synopsis: '',
-              poster: it.i?.imageUrl || '',
-              mediaType: isSeries ? 'series' : 'movie',
-              genres: [isSeries ? 'سریال' : 'درام']
-            });
+            if (!results.some(r => r.title?.toLowerCase() === it.l?.toLowerCase())) {
+              results.push({
+                title: it.l,
+                releaseYear: it.y || new Date().getFullYear(),
+                synopsis: '',
+                poster: it.i?.imageUrl || '',
+                mediaType: isSeries ? 'series' : 'movie',
+                genres: [isSeries ? 'سریال' : 'درام'],
+                imdbId: it.id
+              });
+            }
           }
         }
       }
     } catch (e) {}
   }
 
-  // 2. Wikipedia OpenSearch (Title prefix search on Persian & English Wikipedia)
+  // 3. Wikipedia OpenSearch (Title prefix search on Persian & English Wikipedia)
   if (results.length < 4) {
     const domain = isFarsi ? 'fa.wikipedia.org' : 'en.wikipedia.org';
     try {
@@ -1371,6 +1463,129 @@ async function searchMoviesOnlineDirect(query) {
   }
 
   return results;
+}
+
+// ========================================================
+// FETCH FROM MANUAL URL (IMDb / Wikipedia / TMDB link)
+// ========================================================
+async function fetchFromManualUrl(url) {
+  if (!url || !url.trim()) return null;
+  url = url.trim();
+
+  const imdbMatch = url.match(/imdb\.com\/title\/(tt\d+)/i);
+  const wikiMatch = url.match(/wikipedia\.org\/wiki\/([^?#]+)/i);
+  const tmdbMovieMatch = url.match(/themoviedb\.org\/movie\/(\d+)/i);
+  const tmdbTvMatch = url.match(/themoviedb\.org\/tv\/(\d+)/i);
+
+  // --- IMDb ID → OMDB lookup ---
+  if (imdbMatch) {
+    const imdbId = imdbMatch[1];
+    try {
+      const omdbUrl = `https://www.omdbapi.com/?i=${imdbId}&plot=full&apikey=trilogy`;
+      const proxyUrl = `https://api.allorigins.win/raw?url=${encodeURIComponent(omdbUrl)}`;
+      const data = await fetch(proxyUrl, { signal: AbortSignal.timeout(5000) }).then(r => r.json());
+      if (data && data.Title && data.Response !== 'False') {
+        const isSeries = data.Type === 'series';
+        const genres = (data.Genre || '').split(',').map(g => translateGenreToPersian(g.trim())).filter(Boolean);
+        const plot = data.Plot && data.Plot !== 'N/A' ? await translateToPersian(data.Plot) : '';
+        return {
+          title: data.Title,
+          releaseYear: parseInt(data.Year) || null,
+          synopsis: plot,
+          poster: data.Poster && data.Poster !== 'N/A' ? data.Poster : '',
+          mediaType: isSeries ? 'series' : 'movie',
+          genres: genres.length ? genres : ['درام']
+        };
+      }
+    } catch (e) {}
+    // fallback: search by imdb id on wikipedia
+  }
+
+  // --- TMDB Movie ---
+  if (tmdbMovieMatch) {
+    const tmdbId = tmdbMovieMatch[1];
+    try {
+      // Use allorigins proxy to fetch TMDB page and extract title+year
+      const tmdbApiUrl = `https://api.themoviedb.org/3/movie/${tmdbId}?api_key=4d4c68dbf6b88a8e4fb11e8a4b2b4b2b&language=fa-IR`;
+      const proxyUrl = `https://api.allorigins.win/raw?url=${encodeURIComponent(tmdbApiUrl)}`;
+      const data = await fetch(proxyUrl, { signal: AbortSignal.timeout(5000) }).then(r => r.json()).catch(() => null);
+      if (data && data.title) {
+        const genres = (data.genres || []).map(g => translateGenreToPersian(g.name));
+        const poster = data.poster_path ? `https://image.tmdb.org/t/p/w500${data.poster_path}` : '';
+        return {
+          title: data.title,
+          releaseYear: data.release_date ? parseInt(data.release_date) : null,
+          synopsis: data.overview || '',
+          poster,
+          mediaType: 'movie',
+          genres: genres.length ? genres : ['درام']
+        };
+      }
+    } catch (e) {}
+    // fallback: extract title from URL slug and search
+    const slug = tmdbMovieMatch.input.split('/movie/')[1]?.replace(/\?.*/, '').replace(/-/g, ' ').replace(/^\d+\s*/, '').trim();
+    if (slug) return { title: slug, _needsSearch: true };
+  }
+
+  // --- TMDB TV ---
+  if (tmdbTvMatch) {
+    const tmdbId = tmdbTvMatch[1];
+    try {
+      const tmdbApiUrl = `https://api.themoviedb.org/3/tv/${tmdbId}?api_key=4d4c68dbf6b88a8e4fb11e8a4b2b4b2b&language=fa-IR`;
+      const proxyUrl = `https://api.allorigins.win/raw?url=${encodeURIComponent(tmdbApiUrl)}`;
+      const data = await fetch(proxyUrl, { signal: AbortSignal.timeout(5000) }).then(r => r.json()).catch(() => null);
+      if (data && data.name) {
+        const genres = (data.genres || []).map(g => translateGenreToPersian(g.name));
+        const poster = data.poster_path ? `https://image.tmdb.org/t/p/w500${data.poster_path}` : '';
+        return {
+          title: data.name,
+          releaseYear: data.first_air_date ? parseInt(data.first_air_date) : null,
+          synopsis: data.overview || '',
+          poster,
+          mediaType: 'series',
+          genres: genres.length ? genres : ['درام']
+        };
+      }
+    } catch (e) {}
+  }
+
+  // --- Wikipedia page ---
+  if (wikiMatch) {
+    const pageTitle = decodeURIComponent(wikiMatch[1]);
+    const isFa = url.includes('fa.wikipedia');
+    const domain = isFa ? 'fa.wikipedia.org' : 'en.wikipedia.org';
+    try {
+      const sumUrl = `https://${domain}/api/rest_v1/page/summary/${encodeURIComponent(pageTitle)}`;
+      const s = await fetch(sumUrl, { signal: AbortSignal.timeout(4000) }).then(r => r.json());
+      if (s && s.title) {
+        const isSeries = (s.description || '').toLowerCase().includes('television series') ||
+                        (s.description || '').includes('مجموعه تلویزیونی');
+        const cleanTitle = s.title.replace(/\s*\(.*(فیلم|film|مجموعه تلویزیونی|tv series).*\)/i, '').trim();
+        const fullText = ((s.description || '') + ' ' + (s.extract || '')).toLowerCase();
+        const foundGenres = [];
+        if (/کمدی|comedy/.test(fullText)) foundGenres.push('کمدی');
+        if (/اکشن|action/.test(fullText)) foundGenres.push('اکشن');
+        if (/عاشقانه|romance/.test(fullText)) foundGenres.push('عاشقانه');
+        if (/هیجان|thriller/.test(fullText)) foundGenres.push('هیجان‌انگیز');
+        if (/فانتزی|fantasy/.test(fullText)) foundGenres.push('فانتزی');
+        if (/درام|drama/.test(fullText)) foundGenres.push('درام');
+        if (foundGenres.length === 0) foundGenres.push('درام');
+        const yearM = s.description?.match(/\b(19\d\d|20\d\d)\b/);
+        const story = extractPureStory(s.extract, isFa);
+        const synopsis = story ? (isFa ? story : await translateToPersian(story)) : '';
+        return {
+          title: cleanTitle,
+          releaseYear: yearM ? parseInt(yearM[1]) : null,
+          synopsis,
+          poster: s.thumbnail?.source || '',
+          mediaType: isSeries ? 'series' : 'movie',
+          genres: foundGenres
+        };
+      }
+    } catch (e) {}
+  }
+
+  return null;
 }
 
 async function fetchMovieFromInternet(query, autoApplyFirst = false) {
@@ -1855,6 +2070,8 @@ function openAddModal() {
   setRating(9);
   updatePosterPreview('');
   DOM.fetchResultsDropdown.style.display = 'none';
+  if (DOM.movieManualUrl) DOM.movieManualUrl.value = '';
+  if (DOM.moviePosterManual) DOM.moviePosterManual.value = '';
 
   DOM.movieModal.classList.add('open');
   DOM.movieTitle.focus();
