@@ -376,7 +376,7 @@ function setupRealtimeSync() {
 }
 
 function movieToDb(m, userId) {
-  return {
+  const row = {
     id: m.id || ('mov-' + Date.now()),
     user_id: userId,
     title: m.title || '',
@@ -391,6 +391,34 @@ function movieToDb(m, userId) {
     is_favorite: Boolean(m.isFavorite || m.is_favorite),
     updated_at: new Date().toISOString()
   };
+  if (m.createdAt || m.created_at) {
+    row.created_at = m.createdAt || m.created_at;
+  }
+  return row;
+}
+
+// Save/update a single movie in Supabase reliably (falls back to delete+insert if UPDATE RLS policy is missing)
+async function saveMovieToSupabase(movieObj, userId) {
+  if (!supabaseClient || !userId) return { ok: false, error: null };
+  const row = movieToDb(movieObj, userId);
+
+  const { error: upsertErr } = await supabaseClient.from('movies').upsert([row]);
+  if (!upsertErr) return { ok: true, error: null };
+
+  console.warn('Supabase upsert failed, trying delete+insert fallback:', upsertErr);
+  const { error: delErr } = await supabaseClient
+    .from('movies')
+    .delete()
+    .eq('id', row.id)
+    .eq('user_id', userId);
+
+  if (!delErr) {
+    const { error: insErr } = await supabaseClient.from('movies').insert([row]);
+    if (!insErr) return { ok: true, error: null };
+    return { ok: false, error: insErr };
+  }
+
+  return { ok: false, error: upsertErr };
 }
 
 function movieFromDb(row) {
@@ -2292,6 +2320,10 @@ async function handleMovieFormSubmit(e) {
     isFavorite
   };
 
+  const submitBtn = document.getElementById('btnSubmitMovie');
+  const prevBtnDisabled = submitBtn ? submitBtn.disabled : false;
+  if (submitBtn) submitBtn.disabled = true;
+
   try {
     if (STATE.isEditMode) {
       const id = DOM.editMovieId.value;
@@ -2302,18 +2334,18 @@ async function handleMovieFormSubmit(e) {
       saveLocalMovies();
       applyFiltersAndSort();
       updateStatsSummary();
-      closeMovieModal();
-      showToast('مشخصات فیلم با موفقیت ویرایش شد.', 'success');
 
       if (supabaseClient && STATE.user && idx !== -1) {
-        try {
-          const row = movieToDb(STATE.movies[idx], STATE.user.id);
-          const { error: updErr } = await supabaseClient.from('movies').upsert([row]);
-          if (updErr) console.warn('Supabase update error:', updErr);
-        } catch (e) {
-          console.warn('Supabase update error:', e);
+        const { ok, error: updErr } = await saveMovieToSupabase(STATE.movies[idx], STATE.user.id);
+        if (!ok) {
+          console.error('Supabase update error:', updErr);
+          showToast('هشدار: تغییرات روی سرور ذخیره نشد (' + (updErr?.message || 'خطای دسترسی') + ')', 'error');
+          return;
         }
       }
+
+      closeMovieModal();
+      showToast('مشخصات فیلم با موفقیت ویرایش و ذخیره شد.', 'success');
 
       if (!IS_STATIC_HOST) {
         apiCall(`/api/movies/${id}`, 'PUT', payload).catch(e => console.warn(e));
@@ -2330,22 +2362,21 @@ async function handleMovieFormSubmit(e) {
       saveLocalMovies();
       applyFiltersAndSort();
       updateStatsSummary();
-      closeMovieModal();
-      showToast(`فیلم «${title}» با موفقیت در تاریخچه ذخیره شد!`, 'success');
 
       if (supabaseClient && STATE.user) {
-        try {
-          const row = movieToDb(movieObj, STATE.user.id);
-          const { error: insErr } = await supabaseClient.from('movies').upsert([row]);
-          if (insErr) {
-            console.error('Supabase movie insert error:', insErr);
-            showToast('هشدار در ذخیره ابری: ' + (insErr.message || ''), 'error');
-          }
-        } catch (e) {
-          console.warn('Supabase insert error:', e);
+        const { ok, error: insErr } = await saveMovieToSupabase(movieObj, STATE.user.id);
+        if (!ok) {
+          console.error('Supabase movie insert error:', insErr);
+          showToast('هشدار در ذخیره ابری: ' + (insErr?.message || ''), 'error');
+          return;
         }
       } else {
         showToast('فیلم به صورت محلی ذخیره شد. برای دسترسی از گوشی وارد حساب شوید.', 'info');
+      }
+
+      closeMovieModal();
+      if (supabaseClient && STATE.user) {
+        showToast(`فیلم «${title}» با موفقیت در تاریخچه ذخیره شد!`, 'success');
       }
 
       if (!IS_STATIC_HOST) {
@@ -2354,6 +2385,8 @@ async function handleMovieFormSubmit(e) {
     }
   } catch (error) {
     showToast(error.message, 'error');
+  } finally {
+    if (submitBtn) submitBtn.disabled = prevBtnDisabled;
   }
 }
 
@@ -2404,19 +2437,20 @@ async function toggleFavorite(id) {
 
   const newFavState = !movie.isFavorite;
   movie.isFavorite = newFavState;
+  movie.updatedAt = new Date().toISOString();
+  saveLocalMovies();
 
   if (supabaseClient && STATE.user) {
     try {
-      await supabaseClient.from('movies').update({ is_favorite: newFavState }).eq('id', id);
+      const { ok, error } = await saveMovieToSupabase(movie, STATE.user.id);
+      if (!ok) console.warn('Supabase toggle fav error:', error);
     } catch (e) {
       console.warn('Supabase toggle fav error:', e);
     }
   } else {
     try {
       await apiCall(`/api/movies/${id}`, 'PUT', { isFavorite: newFavState });
-    } catch (e) {
-      saveLocalMovies();
-    }
+    } catch (e) {}
   }
 
   showToast(newFavState ? `«${movie.title}» به برگزیده‌ها اضافه شد.` : 'از برگزیده‌ها حذف شد.', 'info');
@@ -3182,10 +3216,26 @@ function setupEventListeners() {
   }
 }
 
+function resetFiltersToDefault() {
+  if (DOM.searchInput) DOM.searchInput.value = '';
+  if (DOM.btnClearSearch) DOM.btnClearSearch.style.display = 'none';
+  if (DOM.filterMediaType) DOM.filterMediaType.value = 'all';
+  if (DOM.filterWatchYear) DOM.filterWatchYear.value = 'all';
+  if (DOM.filterRating) DOM.filterRating.value = 'all';
+  if (DOM.sortBy) DOM.sortBy.value = 'watchDateDesc';
+  STATE.activeGenre = 'all';
+  if (DOM.genrePillsContainer) {
+    DOM.genrePillsContainer.querySelectorAll('.pill').forEach(p => {
+      p.classList.toggle('active', p.dataset.genre === 'all');
+    });
+  }
+}
+
 // ========================================================
 // INITIALIZE
 // ========================================================
 window.addEventListener('DOMContentLoaded', async () => {
+  resetFiltersToDefault();
   initGenreChips();
   setupMediaTypeRadios();
   setupStarRating();

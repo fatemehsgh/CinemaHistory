@@ -61,7 +61,7 @@ create policy "هر کاربر می‌تواند برای خودش فیلم ثب
 
 drop policy if exists "هر کاربر می‌تواند فیلم‌های خودش را ویرایش کند" on public.movies;
 create policy "هر کاربر می‌تواند فیلم‌های خودش را ویرایش کند" on public.movies
-  for update using (auth.uid() = user_id);
+  for update using (auth.uid() = user_id) with check (auth.uid() = user_id);
 
 drop policy if exists "هر کاربر می‌تواند فیلم‌های خودش را حذف کند" on public.movies;
 create policy "هر کاربر می‌تواند فیلم‌های خودش را حذف کند" on public.movies
