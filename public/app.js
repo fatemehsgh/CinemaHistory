@@ -28,6 +28,7 @@ const STATE = {
   movies: [],
   filteredMovies: [],
   activeGenre: 'all',
+  activeTab: 'all',
   currentRating: 9,
   viewMode: 'grid',
   selectedMovieForView: null,
@@ -81,7 +82,11 @@ const DOM = {
 
   // Main list
   moviesContainer: document.getElementById('moviesContainer'),
+  collectionsContainer: document.getElementById('collectionsContainer'),
+  tabAllMovies: document.getElementById('tabAllMovies'),
+  tabCollections: document.getElementById('tabCollections'),
   moviesCountBadge: document.getElementById('moviesCountBadge'),
+  collectionsCountBadge: document.getElementById('collectionsCountBadge'),
   emptyState: document.getElementById('emptyState'),
   btnEmptyAdd: document.getElementById('btnEmptyAdd'),
 
@@ -107,6 +112,8 @@ const DOM = {
   genreChipsContainer: document.getElementById('genreChipsContainer'),
   selectedGenresCounter: document.getElementById('selectedGenresCounter'),
   movieGenres: document.getElementById('movieGenres'),
+  movieCollection: document.getElementById('movieCollection'),
+  collectionSuggestionsList: document.getElementById('collectionSuggestionsList'),
   starRatingContainer: document.getElementById('starRatingContainer'),
   ratingDisplayBadge: document.getElementById('ratingDisplayBadge'),
   movieSynopsis: document.getElementById('movieSynopsis'),
@@ -376,6 +383,12 @@ function setupRealtimeSync() {
 }
 
 function movieToDb(m, userId) {
+  const cleanGenres = Array.isArray(m.genres)
+    ? m.genres.filter(g => typeof g === 'string' && g.trim() && !g.startsWith('__col:'))
+    : [];
+  const col = (m.collection || '').trim();
+  if (col) cleanGenres.push('__col:' + col);
+
   const row = {
     id: m.id || ('mov-' + Date.now()),
     user_id: userId,
@@ -384,7 +397,7 @@ function movieToDb(m, userId) {
     watch_year: m.watchYear ? parseInt(m.watchYear) : (m.watch_year ? parseInt(m.watch_year) : null),
     media_type: m.mediaType || m.media_type || 'movie',
     synopsis: m.synopsis || '',
-    genres: Array.isArray(m.genres) ? m.genres : [],
+    genres: cleanGenres,
     rating: m.rating !== undefined && m.rating !== null ? Number(m.rating) : null,
     poster: m.poster || '',
     review: m.review || '',
@@ -422,6 +435,8 @@ async function saveMovieToSupabase(movieObj, userId) {
 }
 
 function movieFromDb(row) {
+  const rawGenres = Array.isArray(row.genres) ? row.genres : [];
+  const colTag = rawGenres.find(g => typeof g === 'string' && g.startsWith('__col:'));
   return {
     id: row.id,
     title: row.title || '',
@@ -429,7 +444,8 @@ function movieFromDb(row) {
     watchYear: row.watch_year,
     mediaType: row.media_type || 'movie',
     synopsis: row.synopsis || '',
-    genres: row.genres || [],
+    genres: rawGenres.filter(g => typeof g === 'string' && !g.startsWith('__col:')),
+    collection: colTag ? colTag.slice(6).trim() : '',
     rating: row.rating !== undefined && row.rating !== null ? Number(row.rating) : 0,
     poster: row.poster || '',
     review: row.review || '',
@@ -1011,12 +1027,209 @@ function saveLocalMovies() {
 // ========================================================
 // RENDERING MOVIES
 // ========================================================
-function renderMovies() {
-  const container = DOM.moviesContainer;
-  container.innerHTML = '';
+function createMovieCard(movie, partNumber = null) {
+  const card = document.createElement('div');
+  card.className = 'movie-card';
+  card.dataset.id = movie.id;
 
+  const posterUrl = movie.poster || 'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?auto=format&fit=crop&w=600&q=80';
+  const genresHtml = (movie.genres || []).map(g => `<span class="genre-tag">${escapeHTML(g)}</span>`).join('');
+  const reviewHtml = movie.review ? `<div class="movie-card-review">💬 "${escapeHTML(movie.review)}"</div>` : '';
+  const collectionBadgeHtml = movie.collection && partNumber === null
+    ? `<button type="button" class="collection-chip-badge" data-collection-name="${escapeHTML(movie.collection)}" title="مشاهده در تب مجموعه‌ها">📚 ${escapeHTML(movie.collection)}</button>`
+    : '';
+  const partBadgeHtml = partNumber !== null
+    ? `<span class="badge badge-part">قسمت ${toPersianDigits(partNumber)}</span>`
+    : '';
+
+  card.innerHTML = `
+    <div class="movie-poster-box">
+      <img src="${posterUrl}" alt="${escapeHTML(movie.title)}" loading="lazy" onerror="this.src='https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?auto=format&fit=crop&w=600&q=80'">
+      <div class="poster-overlay">
+        <div class="top-badges">
+          ${partBadgeHtml}
+          <span class="badge badge-year">${movie.releaseYear || ''}</span>
+          <span class="badge badge-type">${movie.mediaType === 'series' ? '📺 سریال' : '🎬 فیلم'}</span>
+          <button class="fav-star-btn ${movie.isFavorite ? 'is-fav' : ''}" title="نشان کردن به عنوان برگزیده" data-fav-id="${movie.id}">
+            ${movie.isFavorite ? '❤️' : '🤍'}
+          </button>
+        </div>
+        <div class="card-rating-badge">
+          <span>★</span>
+          <span>${movie.rating} / ۱۰</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="movie-card-content">
+      <div class="movie-titles">
+        <h3 class="movie-title-fa">${escapeHTML(movie.title)}</h3>
+        ${collectionBadgeHtml}
+      </div>
+
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <div class="movie-genres-row">${genresHtml}</div>
+        <span class="badge badge-watch">سالی که دیدم: ${toPersianDigits(movie.watchYear || '۱۴۰۳')}</span>
+      </div>
+
+      <p class="movie-synopsis-preview">${escapeHTML(movie.synopsis || 'بدون خلاصه')}</p>
+      ${reviewHtml}
+    </div>
+
+    <div class="movie-card-actions">
+      <button class="action-btn-small btn-view-card" data-view-id="${movie.id}">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="10"></circle>
+          <circle cx="12" cy="12" r="3"></circle>
+        </svg>
+        مشاهده جزئیات
+      </button>
+
+      <div style="display: flex; gap: 8px;">
+        <button class="action-btn-small btn-edit-card" data-edit-id="${movie.id}" title="ویرایش">
+          ✏️
+        </button>
+        <button class="action-btn-small btn-del-card" data-del-id="${movie.id}" title="حذف">
+          🗑️
+        </button>
+      </div>
+    </div>
+  `;
+
+  card.addEventListener('click', (e) => {
+    if (e.target.closest('button')) return;
+    openViewModal(movie);
+  });
+
+  return card;
+}
+
+function attachCardActionListeners(rootEl) {
+  rootEl.querySelectorAll('.fav-star-btn').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleFavorite(btn.dataset.favId);
+    });
+  });
+
+  rootEl.querySelectorAll('.btn-view-card').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const movie = STATE.movies.find(m => m.id === btn.dataset.viewId);
+      if (movie) openViewModal(movie);
+    });
+  });
+
+  rootEl.querySelectorAll('.btn-edit-card').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const movie = STATE.movies.find(m => m.id === btn.dataset.editId);
+      if (movie) openEditModal(movie);
+    });
+  });
+
+  rootEl.querySelectorAll('.btn-del-card').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      deleteMovie(btn.dataset.delId);
+    });
+  });
+
+  rootEl.querySelectorAll('.collection-chip-badge').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setActiveMainTab('collections');
+    });
+  });
+}
+
+function setActiveMainTab(tab) {
+  STATE.activeTab = tab === 'collections' ? 'collections' : 'all';
+  if (DOM.tabAllMovies) DOM.tabAllMovies.classList.toggle('active', STATE.activeTab === 'all');
+  if (DOM.tabCollections) DOM.tabCollections.classList.toggle('active', STATE.activeTab === 'collections');
+  renderMovies();
+}
+
+function updateCollectionsCountBadge() {
+  if (!DOM.collectionsCountBadge) return;
+  const uniqueCols = new Set(
+    STATE.movies.map(m => (m.collection || '').trim()).filter(Boolean)
+  );
+  DOM.collectionsCountBadge.textContent = toPersianDigits(uniqueCols.size);
+}
+
+function renderCollectionsView() {
+  const colContainer = DOM.collectionsContainer;
+  if (!colContainer) return;
+  colContainer.innerHTML = '';
+
+  const grouped = new Map();
+  STATE.filteredMovies.forEach(m => {
+    const col = (m.collection || '').trim();
+    if (!col) return;
+    if (!grouped.has(col)) grouped.set(col, []);
+    grouped.get(col).push(m);
+  });
+
+  if (grouped.size === 0) {
+    colContainer.style.display = 'flex';
+    colContainer.innerHTML = `
+      <div class="empty-state glass-card" style="width: 100%; display: flex;">
+        <div class="empty-icon">📚</div>
+        <h3>هنوز مجموعه یا دنباله‌ای ثبت نشده است!</h3>
+        <p>برای وصل کردن فیلم‌های ۱، ۲، ۳ به هم، هر فیلم را ویرایش کنید و در فیلد «نام مجموعه / سری فیلم» یک اسم مشترک بنویسید (مثلاً <strong>365 Days</strong> یا <strong>هری پاتر</strong>).</p>
+        <button type="button" class="btn btn-primary" id="btnBackToAllFromCollections">بازگشت به همه آثار</button>
+      </div>
+    `;
+    document.getElementById('btnBackToAllFromCollections')?.addEventListener('click', () => setActiveMainTab('all'));
+    return;
+  }
+
+  colContainer.style.display = 'flex';
+  grouped.forEach((items, colName) => {
+    // Sort parts chronologically by releaseYear (part 1, 2, 3...)
+    const sorted = [...items].sort((a, b) => (a.releaseYear || 0) - (b.releaseYear || 0));
+    const avg = (sorted.reduce((s, m) => s + (Number(m.rating) || 0), 0) / sorted.length).toFixed(1);
+
+    const groupCard = document.createElement('section');
+    groupCard.className = 'collection-group-card glass-card';
+    groupCard.innerHTML = `
+      <div class="collection-group-header">
+        <div class="collection-group-title-wrap">
+          <span class="collection-group-icon">📚</span>
+          <h3 class="collection-group-title">${escapeHTML(colName)}</h3>
+          <span class="count-badge">${toPersianDigits(sorted.length)} اثر</span>
+        </div>
+        <span class="collection-group-avg">★ میانگین: ${toPersianDigits(avg)} / ۱۰</span>
+      </div>
+      <div class="movies-grid collection-group-grid"></div>
+    `;
+
+    const grid = groupCard.querySelector('.collection-group-grid');
+    sorted.forEach((m, i) => {
+      grid.appendChild(createMovieCard(m, i + 1));
+    });
+    attachCardActionListeners(grid);
+    colContainer.appendChild(groupCard);
+  });
+}
+
+function renderMovies() {
+  updateCollectionsCountBadge();
+  const container = DOM.moviesContainer;
+  const colContainer = DOM.collectionsContainer;
   const movies = STATE.filteredMovies;
   DOM.moviesCountBadge.textContent = toPersianDigits(movies.length);
+
+  if (STATE.activeTab === 'collections') {
+    container.style.display = 'none';
+    DOM.emptyState.style.display = 'none';
+    renderCollectionsView();
+    return;
+  }
+
+  if (colContainer) colContainer.style.display = 'none';
+  container.innerHTML = '';
 
   if (movies.length === 0) {
     container.style.display = 'none';
@@ -1028,107 +1241,10 @@ function renderMovies() {
   DOM.emptyState.style.display = 'none';
 
   movies.forEach(movie => {
-    const card = document.createElement('div');
-    card.className = 'movie-card';
-    card.dataset.id = movie.id;
-
-    const posterUrl = movie.poster || 'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?auto=format&fit=crop&w=600&q=80';
-    const genresHtml = (movie.genres || []).map(g => `<span class="genre-tag">${g}</span>`).join('');
-    const reviewHtml = movie.review ? `<div class="movie-card-review">💬 "${movie.review}"</div>` : '';
-
-    // Star representation
-    const starsCount = Math.round(movie.rating || 0);
-
-    card.innerHTML = `
-      <div class="movie-poster-box">
-        <img src="${posterUrl}" alt="${movie.title}" loading="lazy" onerror="this.src='https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?auto=format&fit=crop&w=600&q=80'">
-        <div class="poster-overlay">
-          <div class="top-badges">
-            <span class="badge badge-year">${movie.releaseYear || ''}</span>
-            <span class="badge badge-type">${movie.mediaType === 'series' ? '📺 سریال' : '🎬 فیلم'}</span>
-            <button class="fav-star-btn ${movie.isFavorite ? 'is-fav' : ''}" title="نشان کردن به عنوان برگزیده" data-fav-id="${movie.id}">
-              ${movie.isFavorite ? '❤️' : '🤍'}
-            </button>
-          </div>
-          <div class="card-rating-badge">
-            <span>★</span>
-            <span>${movie.rating} / ۱۰</span>
-          </div>
-        </div>
-      </div>
-
-      <div class="movie-card-content">
-        <div class="movie-titles">
-          <h3 class="movie-title-fa">${movie.title}</h3>
-        </div>
-
-        <div style="display:flex; justify-content:space-between; align-items:center;">
-          <div class="movie-genres-row">${genresHtml}</div>
-          <span class="badge badge-watch">سالی که دیدم: ${toPersianDigits(movie.watchYear || '۱۴۰۳')}</span>
-        </div>
-
-        <p class="movie-synopsis-preview">${movie.synopsis || 'بدون خلاصه'}</p>
-        ${reviewHtml}
-      </div>
-
-      <div class="movie-card-actions">
-        <button class="action-btn-small btn-view-card" data-view-id="${movie.id}">
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="12" cy="12" r="10"></circle>
-            <circle cx="12" cy="12" r="3"></circle>
-          </svg>
-          مشاهده جزئیات
-        </button>
-
-        <div style="display: flex; gap: 8px;">
-          <button class="action-btn-small btn-edit-card" data-edit-id="${movie.id}" title="ویرایش">
-            ✏️
-          </button>
-          <button class="action-btn-small btn-del-card" data-del-id="${movie.id}" title="حذف">
-            🗑️
-          </button>
-        </div>
-      </div>
-    `;
-
-    card.addEventListener('click', (e) => {
-      if (e.target.closest('button')) return;
-      openViewModal(movie);
-    });
-
-    container.appendChild(card);
+    container.appendChild(createMovieCard(movie));
   });
 
-  // Action listeners
-  container.querySelectorAll('.fav-star-btn').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      toggleFavorite(btn.dataset.favId);
-    });
-  });
-
-  container.querySelectorAll('.btn-view-card').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const movie = STATE.movies.find(m => m.id === btn.dataset.viewId);
-      if (movie) openViewModal(movie);
-    });
-  });
-
-  container.querySelectorAll('.btn-edit-card').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const movie = STATE.movies.find(m => m.id === btn.dataset.editId);
-      if (movie) openEditModal(movie);
-    });
-  });
-
-  container.querySelectorAll('.btn-del-card').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      deleteMovie(btn.dataset.delId);
-    });
-  });
+  attachCardActionListeners(container);
 }
 
 // ========================================================
@@ -2233,6 +2349,14 @@ function updateStarDisplay(score) {
 // ========================================================
 // MODAL CONTROLS & SUBMIT
 // ========================================================
+function populateCollectionSuggestions() {
+  if (!DOM.collectionSuggestionsList) return;
+  const cols = Array.from(new Set(
+    STATE.movies.map(m => (m.collection || '').trim()).filter(Boolean)
+  )).sort((a, b) => a.localeCompare(b, 'fa'));
+  DOM.collectionSuggestionsList.innerHTML = cols.map(c => `<option value="${escapeHTML(c)}"></option>`).join('');
+}
+
 function openAddModal() {
   if (!STATE.user) {
     showToast('برای ثبت فیلم، لطفاً ابتدا وارد حساب کاربری خود شوید یا حساب جدید بسازید.', 'info');
@@ -2244,6 +2368,7 @@ function openAddModal() {
   DOM.movieModalTitle.textContent = 'ثبت فیلم در تاریخچه';
   DOM.btnSubmitMovieText.textContent = 'ذخیره در تاریخچه';
   DOM.movieForm.reset();
+  populateCollectionSuggestions();
 
   DOM.movieReleaseYear.value = new Date().getFullYear();
   DOM.movieWatchYear.value = getCurrentShamsiYear();
@@ -2256,6 +2381,7 @@ function openAddModal() {
   if (DOM.moviePosterManual) DOM.moviePosterManual.value = '';
   if (DOM.moviePosterFile) DOM.moviePosterFile.value = '';
   if (DOM.posterFileNameLabel) DOM.posterFileNameLabel.textContent = 'فایلی انتخاب نشده';
+  if (DOM.movieCollection) DOM.movieCollection.value = '';
 
   DOM.movieModal.classList.add('open');
   DOM.movieTitle.focus();
@@ -2266,6 +2392,7 @@ function openEditModal(movie) {
   DOM.editMovieId.value = movie.id;
   DOM.movieModalTitle.textContent = 'ویرایش فیلم / سریال';
   DOM.btnSubmitMovieText.textContent = 'ذخیره تغییرات';
+  populateCollectionSuggestions();
 
   DOM.movieTitle.value = movie.title || '';
   DOM.movieReleaseYear.value = movie.releaseYear || new Date().getFullYear();
@@ -2276,6 +2403,7 @@ function openEditModal(movie) {
   DOM.moviePoster.value = movie.poster || '';
   DOM.movieReview.value = movie.review || '';
   DOM.movieIsFavorite.checked = !!movie.isFavorite;
+  if (DOM.movieCollection) DOM.movieCollection.value = movie.collection || '';
   if (DOM.movieManualUrl) DOM.movieManualUrl.value = '';
   if (DOM.moviePosterManual) DOM.moviePosterManual.value = (movie.poster && movie.poster.startsWith('http')) ? movie.poster : '';
   if (DOM.moviePosterFile) DOM.moviePosterFile.value = '';
@@ -2306,6 +2434,7 @@ async function handleMovieFormSubmit(e) {
   const poster = DOM.moviePoster.value.trim() || 'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?auto=format&fit=crop&w=600&q=80';
   const review = DOM.movieReview.value.trim();
   const isFavorite = DOM.movieIsFavorite.checked;
+  const collection = DOM.movieCollection ? DOM.movieCollection.value.trim() : '';
 
   const payload = {
     title,
@@ -2314,6 +2443,7 @@ async function handleMovieFormSubmit(e) {
     mediaType,
     synopsis,
     genres,
+    collection,
     rating,
     poster,
     review,
@@ -3119,6 +3249,8 @@ function setupEventListeners() {
   DOM.filterWatchYear.addEventListener('change', applyFiltersAndSort);
   DOM.filterRating.addEventListener('change', applyFiltersAndSort);
   DOM.sortBy.addEventListener('change', applyFiltersAndSort);
+  if (DOM.tabAllMovies) DOM.tabAllMovies.addEventListener('click', () => setActiveMainTab('all'));
+  if (DOM.tabCollections) DOM.tabCollections.addEventListener('click', () => setActiveMainTab('collections'));
 
   DOM.btnViewGrid.addEventListener('click', () => {
     STATE.viewMode = 'grid';

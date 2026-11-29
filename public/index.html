@@ -254,12 +254,21 @@
 
     <!-- Movies List Section -->
     <main class="movies-wrapper">
-      <div class="section-header-title">
-        <h2>فیلم‌های ثبت‌شده <span id="moviesCountBadge" class="count-badge">۰</span></h2>
+      <div class="section-header-title section-header-with-tabs">
+        <div class="main-view-tabs" role="tablist">
+          <button type="button" id="tabAllMovies" class="main-view-tab active" role="tab">
+            🎬 همه آثار <span id="moviesCountBadge" class="count-badge">۰</span>
+          </button>
+          <button type="button" id="tabCollections" class="main-view-tab" role="tab">
+            📚 مجموعه‌ها و دنباله‌ها <span id="collectionsCountBadge" class="count-badge count-badge-muted">۰</span>
+          </button>
+        </div>
       </div>
 
       <!-- Grid -->
       <div id="moviesContainer" class="movies-grid"></div>
+      <!-- Collections Grouped View -->
+      <div id="collectionsContainer" class="collections-container" style="display: none;"></div>
 
       <!-- Empty State -->
       <div id="emptyState" class="empty-state glass-card" style="display: none;">
@@ -411,6 +420,16 @@
               <!-- Dynamically populated genre chips -->
             </div>
             <input type="hidden" id="movieGenres" value="">
+          </div>
+
+          <!-- 6b. Collection / Series Grouping -->
+          <div class="form-group">
+            <div class="field-label-row">
+              <label for="movieCollection">📚 نام مجموعه / سری فیلم (اختیاری)</label>
+              <span class="badge-auto-field">برای وصل کردن قسمت‌های ۱، ۲، ۳ به هم</span>
+            </div>
+            <input type="text" id="movieCollection" class="form-input" list="collectionSuggestionsList" placeholder="مثلاً: 365 Days، هری پاتر، قبل از طلوع..." autocomplete="off">
+            <datalist id="collectionSuggestionsList"></datalist>
           </div>
 
           <!-- 7. Compact Rating ONLY with 1 to 10 Clickable Stars -->
