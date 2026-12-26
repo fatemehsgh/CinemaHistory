@@ -64,6 +64,10 @@ const DOM = {
   btnClearAllMovies: document.getElementById('btnClearAllMovies'),
 
   // Stats
+  statCardAll: document.getElementById('statCardAll'),
+  statCardTopRated: document.getElementById('statCardTopRated'),
+  statCardThisYear: document.getElementById('statCardThisYear'),
+  statCardFavorites: document.getElementById('statCardFavorites'),
   statTotalCount: document.getElementById('statTotalCount'),
   statAvgRating: document.getElementById('statAvgRating'),
   statThisYearCount: document.getElementById('statThisYearCount'),
@@ -988,6 +992,7 @@ async function loadMovies(showLoading = true) {
       if (!error && Array.isArray(data)) {
         STATE.movies = data.map(movieFromDb);
         saveLocalMovies();
+        populateDynamicFilters();
         applyFiltersAndSort();
         updateStatsSummary();
         return;
@@ -1015,6 +1020,7 @@ async function loadMovies(showLoading = true) {
     STATE.movies = [];
   }
 
+  populateDynamicFilters();
   applyFiltersAndSort();
   updateStatsSummary();
 }
@@ -1250,6 +1256,57 @@ function renderMovies() {
 // ========================================================
 // FILTERS & SEARCH
 // ========================================================
+function populateDynamicFilters() {
+  // 1. Dynamic watch-year options (includes current Shamsi year + all years present in user's movies)
+  if (DOM.filterWatchYear) {
+    const prevVal = DOM.filterWatchYear.value || 'all';
+    const currentSYear = getCurrentShamsiYear();
+    const yearSet = new Set([currentSYear, 1404, 1403, 1402, 1401, 1400]);
+    STATE.movies.forEach(m => {
+      const wy = parseInt(m.watchYear);
+      if (wy >= 1400 && wy <= 1450) yearSet.add(wy);
+    });
+    const sortedYears = Array.from(yearSet).sort((a, b) => b - a);
+    DOM.filterWatchYear.innerHTML = `<option value="all">همه سال‌ها</option>` +
+      sortedYears.map(y => `<option value="${y}">${toPersianDigits(y)}</option>`).join('') +
+      `<option value="older">قبل از ۱۴۰۰</option>`;
+    if (Array.from(DOM.filterWatchYear.options).some(o => o.value === prevVal)) {
+      DOM.filterWatchYear.value = prevVal;
+    } else {
+      DOM.filterWatchYear.value = 'all';
+    }
+  }
+
+  // 2. Dynamic genre pills based on user's movies + core genres
+  if (DOM.genrePillsContainer) {
+    const coreGenres = ['درام', 'عاشقانه', 'فانتزی', 'کمدی', 'اکشن', 'هیجان‌انگیز', 'معمایی', 'جنایی', 'تاریخی', 'علمی‌تخیلی', 'انیمیشن', 'وحشت'];
+    const genreSet = new Set(coreGenres);
+    STATE.movies.forEach(m => {
+      (m.genres || []).forEach(g => {
+        const clean = (g || '').trim();
+        if (clean) genreSet.add(clean);
+      });
+    });
+    const currentActive = STATE.activeGenre || 'all';
+    const pillsHtml = [`<button class="pill ${currentActive === 'all' ? 'active' : ''}" data-genre="all">همه ژانرها</button>`];
+    genreSet.forEach(g => {
+      pillsHtml.push(`<button class="pill ${currentActive === g ? 'active' : ''}" data-genre="${escapeHTML(g)}">${escapeHTML(g)}</button>`);
+    });
+    DOM.genrePillsContainer.innerHTML = pillsHtml.join('');
+  }
+}
+
+function genreMatchesFilter(movieGenres, filterGenre) {
+  const list = (movieGenres || []).map(g => (g || '').trim());
+  if (filterGenre === 'عاشقانه' || filterGenre === 'رمانتیک') {
+    return list.some(g => g.includes('عاشقانه') || g.includes('رمانتیک'));
+  }
+  if (filterGenre === 'هیجان‌انگیز' || filterGenre === 'هیجانی' || filterGenre === 'تریلر') {
+    return list.some(g => g.includes('هیجان') || g.includes('تریلر'));
+  }
+  return list.some(g => g.includes(filterGenre));
+}
+
 function applyFiltersAndSort() {
   const query = (DOM.searchInput.value || '').trim().toLowerCase();
   const mediaTypeFilter = DOM.filterMediaType ? DOM.filterMediaType.value : 'all';
@@ -1271,7 +1328,8 @@ function applyFiltersAndSort() {
       const matchTitle = (m.title || '').toLowerCase().includes(query);
       const matchReview = (m.review || '').toLowerCase().includes(query);
       const matchSynopsis = (m.synopsis || '').toLowerCase().includes(query);
-      return matchTitle || matchReview || matchSynopsis;
+      const matchCollection = (m.collection || '').toLowerCase().includes(query);
+      return matchTitle || matchReview || matchSynopsis || matchCollection;
     });
   }
 
@@ -1285,27 +1343,39 @@ function applyFiltersAndSort() {
 
   if (ratingFilter !== 'all') {
     if (ratingFilter === 'fav') {
-      list = list.filter(m => m.isFavorite);
+      list = list.filter(m => Boolean(m.isFavorite));
     } else {
       const minRating = parseFloat(ratingFilter);
-      list = list.filter(m => (m.rating || 0) >= minRating);
+      list = list.filter(m => (Number(m.rating) || 0) >= minRating);
     }
   }
 
   if (genre !== 'all') {
-    list = list.filter(m => (m.genres || []).some(g => g.includes(genre)));
+    list = list.filter(m => genreMatchesFilter(m.genres, genre));
   }
 
   list.sort((a, b) => {
     switch (sort) {
-      case 'watchDateDesc':
+      case 'watchDateDesc': {
+        const dy = (b.watchYear || 0) - (a.watchYear || 0);
+        if (dy !== 0) return dy;
+        return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
+      }
+      case 'watchDateAsc': {
+        const dy = (a.watchYear || 0) - (b.watchYear || 0);
+        if (dy !== 0) return dy;
+        return new Date(a.createdAt || 0) - new Date(b.createdAt || 0);
+      }
+      case 'ratingDesc': {
+        const dr = (Number(b.rating) || 0) - (Number(a.rating) || 0);
+        if (dr !== 0) return dr;
         return (b.watchYear || 0) - (a.watchYear || 0);
-      case 'watchDateAsc':
+      }
+      case 'ratingAsc': {
+        const dr = (Number(a.rating) || 0) - (Number(b.rating) || 0);
+        if (dr !== 0) return dr;
         return (a.watchYear || 0) - (b.watchYear || 0);
-      case 'ratingDesc':
-        return (b.rating || 0) - (a.rating || 0);
-      case 'ratingAsc':
-        return (a.rating || 0) - (b.rating || 0);
+      }
       case 'releaseYearDesc':
         return (b.releaseYear || 0) - (a.releaseYear || 0);
       case 'releaseYearAsc':
@@ -3356,14 +3426,51 @@ function setupEventListeners() {
     DOM.moviesContainer.className = 'movies-grid list-view';
   });
 
-  DOM.genrePillsContainer.querySelectorAll('.pill').forEach(pill => {
-    pill.addEventListener('click', () => {
+  // Event delegation for genre pills (works for dynamic genres too)
+  if (DOM.genrePillsContainer) {
+    DOM.genrePillsContainer.addEventListener('click', (e) => {
+      const pill = e.target.closest('.pill');
+      if (!pill) return;
       DOM.genrePillsContainer.querySelectorAll('.pill').forEach(p => p.classList.remove('active'));
       pill.classList.add('active');
-      STATE.activeGenre = pill.dataset.genre;
+      STATE.activeGenre = pill.dataset.genre || 'all';
       applyFiltersAndSort();
     });
-  });
+  }
+
+  // Clickable top stats cards as quick filters
+  if (DOM.statCardAll) {
+    DOM.statCardAll.addEventListener('click', () => {
+      resetFiltersToDefault();
+      applyFiltersAndSort();
+      showToast('همه آثار نمایش داده شدند.', 'info');
+    });
+  }
+  if (DOM.statCardTopRated) {
+    DOM.statCardTopRated.addEventListener('click', () => {
+      if (DOM.sortBy) DOM.sortBy.value = 'ratingDesc';
+      if (DOM.filterRating) DOM.filterRating.value = 'all';
+      applyFiltersAndSort();
+      showToast('مرتب‌سازی بر اساس بیشترین امتیاز شما انجام شد.', 'info');
+    });
+  }
+  if (DOM.statCardThisYear) {
+    DOM.statCardThisYear.addEventListener('click', () => {
+      const curYear = String(getCurrentShamsiYear());
+      if (DOM.filterWatchYear) {
+        DOM.filterWatchYear.value = DOM.filterWatchYear.value === curYear ? 'all' : curYear;
+      }
+      applyFiltersAndSort();
+    });
+  }
+  if (DOM.statCardFavorites) {
+    DOM.statCardFavorites.addEventListener('click', () => {
+      if (DOM.filterRating) {
+        DOM.filterRating.value = DOM.filterRating.value === 'fav' ? 'all' : 'fav';
+      }
+      applyFiltersAndSort();
+    });
+  }
 
   DOM.btnOpenStats.addEventListener('click', openStatsModal);
   DOM.btnCloseStatsModal.addEventListener('click', () => DOM.statsModal.classList.remove('open'));
