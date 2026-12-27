@@ -79,6 +79,7 @@ const DOM = {
   filterMediaType: document.getElementById('filterMediaType'),
   filterWatchYear: document.getElementById('filterWatchYear'),
   filterRating: document.getElementById('filterRating'),
+  filterGenre: document.getElementById('filterGenre'),
   sortBy: document.getElementById('sortBy'),
   btnViewGrid: document.getElementById('btnViewGrid'),
   btnViewList: document.getElementById('btnViewList'),
@@ -1277,22 +1278,30 @@ function populateDynamicFilters() {
     }
   }
 
-  // 2. Dynamic genre pills based on user's movies + core genres
-  if (DOM.genrePillsContainer) {
-    const coreGenres = ['درام', 'عاشقانه', 'فانتزی', 'کمدی', 'اکشن', 'هیجان‌انگیز', 'معمایی', 'جنایی', 'تاریخی', 'علمی‌تخیلی', 'انیمیشن', 'وحشت'];
-    const genreSet = new Set(coreGenres);
-    STATE.movies.forEach(m => {
-      (m.genres || []).forEach(g => {
-        const clean = (g || '').trim();
-        if (clean) genreSet.add(clean);
-      });
+  // 2. Dynamic genre combo box options based on user's movies + core genres
+  const coreGenres = ['درام', 'عاشقانه', 'فانتزی', 'کمدی', 'اکشن', 'هیجان‌انگیز', 'معمایی', 'جنایی', 'تاریخی', 'علمی‌تخیلی', 'انیمیشن', 'وحشت'];
+  const genreSet = new Set(coreGenres);
+  STATE.movies.forEach(m => {
+    (m.genres || []).forEach(g => {
+      const clean = (g || '').trim();
+      if (clean) genreSet.add(clean);
     });
-    const currentActive = STATE.activeGenre || 'all';
-    const pillsHtml = [`<button class="pill ${currentActive === 'all' ? 'active' : ''}" data-genre="all">همه ژانرها</button>`];
+  });
+
+  if (DOM.filterGenre) {
+    const prevGenre = DOM.filterGenre.value || STATE.activeGenre || 'all';
+    const optionsHtml = [`<option value="all">همه ژانرها</option>`];
     genreSet.forEach(g => {
-      pillsHtml.push(`<button class="pill ${currentActive === g ? 'active' : ''}" data-genre="${escapeHTML(g)}">${escapeHTML(g)}</button>`);
+      optionsHtml.push(`<option value="${escapeHTML(g)}">${escapeHTML(g)}</option>`);
     });
-    DOM.genrePillsContainer.innerHTML = pillsHtml.join('');
+    DOM.filterGenre.innerHTML = optionsHtml.join('');
+    if (Array.from(DOM.filterGenre.options).some(o => o.value === prevGenre)) {
+      DOM.filterGenre.value = prevGenre;
+      STATE.activeGenre = prevGenre;
+    } else {
+      DOM.filterGenre.value = 'all';
+      STATE.activeGenre = 'all';
+    }
   }
 }
 
@@ -1313,7 +1322,7 @@ function applyFiltersAndSort() {
   const watchYearFilter = DOM.filterWatchYear.value;
   const ratingFilter = DOM.filterRating.value;
   const sort = DOM.sortBy.value;
-  const genre = STATE.activeGenre;
+  const genre = DOM.filterGenre ? DOM.filterGenre.value : (STATE.activeGenre || 'all');
 
   DOM.btnClearSearch.style.display = query ? 'block' : 'none';
 
@@ -3426,14 +3435,9 @@ function setupEventListeners() {
     DOM.moviesContainer.className = 'movies-grid list-view';
   });
 
-  // Event delegation for genre pills (works for dynamic genres too)
-  if (DOM.genrePillsContainer) {
-    DOM.genrePillsContainer.addEventListener('click', (e) => {
-      const pill = e.target.closest('.pill');
-      if (!pill) return;
-      DOM.genrePillsContainer.querySelectorAll('.pill').forEach(p => p.classList.remove('active'));
-      pill.classList.add('active');
-      STATE.activeGenre = pill.dataset.genre || 'all';
+  if (DOM.filterGenre) {
+    DOM.filterGenre.addEventListener('change', () => {
+      STATE.activeGenre = DOM.filterGenre.value || 'all';
       applyFiltersAndSort();
     });
   }
@@ -3551,13 +3555,9 @@ function resetFiltersToDefault() {
   if (DOM.filterMediaType) DOM.filterMediaType.value = 'all';
   if (DOM.filterWatchYear) DOM.filterWatchYear.value = 'all';
   if (DOM.filterRating) DOM.filterRating.value = 'all';
+  if (DOM.filterGenre) DOM.filterGenre.value = 'all';
   if (DOM.sortBy) DOM.sortBy.value = 'watchDateDesc';
   STATE.activeGenre = 'all';
-  if (DOM.genrePillsContainer) {
-    DOM.genrePillsContainer.querySelectorAll('.pill').forEach(p => {
-      p.classList.toggle('active', p.dataset.genre === 'all');
-    });
-  }
 }
 
 // ========================================================
